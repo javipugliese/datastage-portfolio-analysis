@@ -1,0 +1,16 @@
+# DataStage Portfolio Analysis - Python Dependencies
+
+# Core dependencies
+python-pptx==0.6.21          # PowerPoint generation
+Pillow==10.0.0               # Image processing for diagrams
+matplotlib==3.7.2            # Plotting and visualization (if needed in future)
+
+# Optional dependencies for future enhancements
+# pandas==2.0.3              # Data analysis (uncomment if needed)
+# numpy==1.24.3              # Numerical operations (uncomment if needed)
+# openpyxl==3.1.2            # Excel support (uncomment if needed)
+
+# Development dependencies (optional)
+# pytest==7.4.0              # Testing framework
+# black==23.7.0              # Code formatting
+# flake8==6.1.0              # Linting

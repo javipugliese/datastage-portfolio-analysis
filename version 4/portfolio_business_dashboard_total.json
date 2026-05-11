@@ -1,0 +1,99 @@
+{
+  "portfolio_summary": {
+    "projects_analyzed": 6,
+    "projects": [
+      "actasafip_bkp_20260416",
+      "dstage1_bkp_20260416",
+      "dwcubocontable_bkp_20260416",
+      "extracciones_bkp_20260416",
+      "proaccobranzas_bkp_20260416",
+      "promot_bkp_20260416"
+    ],
+    "generation_timestamp": "2026-05-07T01:59:11.907686"
+  },
+  "quantitative_dashboard": {
+    "object_counts": {
+      "jobs": 933,
+      "sequences": 277,
+      "table_definitions": 94,
+      "data_quality_rules": 585,
+      "routines": 748
+    },
+    "copy_counts": {
+      "jobs": 194,
+      "sequences": 42,
+      "table_definitions": 10,
+      "data_quality_rules": 0,
+      "routines": 2
+    }
+  },
+  "scores": {
+    "complexity_stats": {
+      "avg": 100.38,
+      "max": 1265.25,
+      "min": 61.92
+    },
+    "performance_stats": {
+      "avg": 66.87,
+      "max": 706.66,
+      "min": 45.63
+    }
+  },
+  "aging_analysis": {
+    "total_jobs_analyzed": 60,
+    "avg_age_days": 2104.03,
+    "distribution": {
+      "very_old": 57,
+      "old": 1,
+      "moderate": 2,
+      "recent": 0
+    }
+  },
+  "object_type_distribution": {
+    "server_job": 60
+  },
+  "projects_detail": [
+    {
+      "name": "Actasafip",
+      "jobs": 45,
+      "sequences": 32,
+      "complexity_avg": 91.69,
+      "performance_avg": 54.29
+    },
+    {
+      "name": "Dstage1",
+      "jobs": 15,
+      "sequences": 1,
+      "complexity_avg": 119.35,
+      "performance_avg": 84.47
+    },
+    {
+      "name": "Dwcubocontable",
+      "jobs": 391,
+      "sequences": 106,
+      "complexity_avg": 99.83,
+      "performance_avg": 68.35
+    },
+    {
+      "name": "Extracciones",
+      "jobs": 144,
+      "sequences": 57,
+      "complexity_avg": 64.26,
+      "performance_avg": 45.68
+    },
+    {
+      "name": "Proaccobranzas",
+      "jobs": 284,
+      "sequences": 62,
+      "complexity_avg": 61.92,
+      "performance_avg": 45.63
+    },
+    {
+      "name": "Promot",
+      "jobs": 54,
+      "sequences": 19,
+      "complexity_avg": 165.23,
+      "performance_avg": 102.82
+    }
+  ]
+}

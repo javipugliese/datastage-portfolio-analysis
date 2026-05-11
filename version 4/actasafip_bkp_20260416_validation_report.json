@@ -1,0 +1,35 @@
+{
+  "project_name": "actasafip_bkp_20260416",
+  "validation_timestamp": "2026-05-07T01:59:17.321136",
+  "source_file": "ActasAfip_BKP_20260416.isx",
+  "summary": {
+    "total_jobs": 45,
+    "total_sequences": 32,
+    "jobs_with_aging_data": 10,
+    "object_types_found": 1
+  },
+  "aging_analysis": {
+    "avg_age_days": 20.0,
+    "oldest_job_days": 20,
+    "newest_job_days": 20,
+    "aging_distribution": {
+      "very_fresh": 10
+    }
+  },
+  "object_type_distribution": {
+    "server_job": 10
+  },
+  "stage_patterns": {
+    "file_io": 33,
+    "transformation": 20,
+    "database": 13,
+    "custom_integration": 9,
+    "orchestration": 0
+  },
+  "quality_checks": {
+    "jobs_without_stages": 0,
+    "jobs_without_parameters": 0,
+    "sequences_without_activities": 0,
+    "potential_issues": []
+  }
+}

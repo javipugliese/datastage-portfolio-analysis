@@ -1,0 +1,657 @@
+"""
+Portfolio Total Dashboard Generator
+Genera un dashboard consolidado de todos los proyectos con métricas agregadas
+"""
+
+import json
+from datetime import datetime
+from pathlib import Path
+from pptx import Presentation
+from pptx.util import Inches, Pt
+from pptx.enum.text import PP_ALIGN
+from pptx.dml.color import RGBColor
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+
+
+# Colores corporativos
+COLORS = {
+    'primary': RGBColor(31, 78, 121),
+    'secondary': RGBColor(89, 89, 89),
+    'accent1': RGBColor(68, 114, 196),
+    'accent2': RGBColor(112, 173, 71),
+    'accent3': RGBColor(237, 125, 49),
+    'accent4': RGBColor(192, 80, 77),
+    'text': RGBColor(40, 40, 40),
+    'bg_alt': RGBColor(242, 242, 242)
+}
+
+
+def load_all_projects(base_dir):
+    """Carga todos los dashboards de proyectos individuales"""
+    projects_data = []
+    
+    project_folders = [
+        ("actasafip_bkp_20260416", "ActasAfip_BKP_20260416"),
+        ("dstage1_bkp_20260416", "dstage1_BKP_20260416"),
+        ("dwcubocontable_bkp_20260416", "DwCuboContable_BKP_20260416"),
+        ("extracciones_bkp_20260416", "Extracciones_BKP_20260416"),
+        ("proaccobranzas_bkp_20260416", "ProacCobranzas_BKP_20260416"),
+        ("promot_bkp_20260416", "Promot_BKP_20260416")
+    ]
+    
+    for project_name, folder_name in project_folders:
+        json_path = base_dir / folder_name / f"{project_name}_quantitative_dashboard.json"
+        if json_path.exists():
+            with open(json_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                data['project_name'] = project_name
+                data['project_label'] = project_name.replace('_bkp_20260416', '').replace('_', ' ').title()
+                projects_data.append(data)
+    
+    return projects_data
+
+
+def aggregate_portfolio_metrics(projects_data):
+    """Agrega métricas de todos los proyectos"""
+    portfolio = {
+        'projects_analyzed': len(projects_data),
+        'projects': [p['project_name'] for p in projects_data],
+        'total_objects': {
+            'jobs': 0,
+            'sequences': 0,
+            'table_definitions': 0,
+            'data_quality_rules': 0,
+            'routines': 0
+        },
+        'total_copies': {
+            'jobs': 0,
+            'sequences': 0,
+            'table_definitions': 0,
+            'data_quality_rules': 0,
+            'routines': 0
+        },
+        'complexity_stats': {
+            'avg': 0,
+            'max': 0,
+            'min': float('inf')
+        },
+        'performance_stats': {
+            'avg': 0,
+            'max': 0,
+            'min': float('inf')
+        },
+        'aging_stats': {
+            'total_jobs_analyzed': 0,
+            'avg_age_days': 0,
+            'distribution': {
+                'very_old': 0,      # > 2 años - Muy Antiguo
+                'old': 0,           # 1-2 años - Antiguo
+                'moderate': 0,      # 6-12 meses - Moderado
+                'recent': 0         # < 6 meses - Reciente
+            }
+        },
+        'object_types': {},
+        'projects_detail': []
+    }
+    
+    complexity_values = []
+    performance_values = []
+    total_age_days = 0
+    total_jobs_with_age = 0
+    
+    for project in projects_data:
+        # Agregar objetos
+        obj_counts = project['quantitative_dashboard']['object_counts']
+        for key in portfolio['total_objects']:
+            portfolio['total_objects'][key] += obj_counts.get(key, 0)
+        
+        # Agregar copias
+        copy_counts = project['quantitative_dashboard']['copy_counts']
+        for key in portfolio['total_copies']:
+            portfolio['total_copies'][key] += copy_counts.get(key, 0)
+        
+        # Complejidad y performance
+        if 'scores' in project:
+            scores = project['scores']
+            complexity_values.append(scores['jobs_summary']['complexity_avg'])
+            performance_values.append(scores['jobs_summary']['performance_avg'])
+            
+            if scores['jobs_summary']['complexity_max'] > portfolio['complexity_stats']['max']:
+                portfolio['complexity_stats']['max'] = scores['jobs_summary']['complexity_max']
+            if scores['jobs_summary']['complexity_avg'] < portfolio['complexity_stats']['min']:
+                portfolio['complexity_stats']['min'] = scores['jobs_summary']['complexity_avg']
+            
+            if scores['jobs_summary']['performance_max'] > portfolio['performance_stats']['max']:
+                portfolio['performance_stats']['max'] = scores['jobs_summary']['performance_max']
+            if scores['jobs_summary']['performance_avg'] < portfolio['performance_stats']['min']:
+                portfolio['performance_stats']['min'] = scores['jobs_summary']['performance_avg']
+            
+            # Analizar aging de cada job
+            # Fecha de extracción del ISX: 2026-04-16
+            extraction_date = datetime(2026, 4, 16)
+            
+            for job in scores.get('top_jobs_by_complexity', []):
+                if 'modified' in job:
+                    mod_dt = datetime.fromisoformat(job['modified'].replace('Z', '+00:00'))
+                    # Calcular días desde modificación hasta extracción del ISX
+                    days_old = (extraction_date - mod_dt).days
+                    total_age_days += days_old
+                    total_jobs_with_age += 1
+                    
+                    # Clasificar en 4 bandas de tiempo
+                    if days_old < 180:  # < 6 meses
+                        portfolio['aging_stats']['distribution']['recent'] += 1
+                    elif days_old < 365:  # 6-12 meses
+                        portfolio['aging_stats']['distribution']['moderate'] += 1
+                    elif days_old < 730:  # 1-2 años
+                        portfolio['aging_stats']['distribution']['old'] += 1
+                    else:  # > 2 años
+                        portfolio['aging_stats']['distribution']['very_old'] += 1
+                
+                # Object types
+                obj_type = job.get('object_type', 'unknown')
+                portfolio['object_types'][obj_type] = portfolio['object_types'].get(obj_type, 0) + 1
+        
+        # Detalle por proyecto
+        portfolio['projects_detail'].append({
+            'name': project['project_label'],
+            'jobs': obj_counts.get('jobs', 0),
+            'sequences': obj_counts.get('sequences', 0),
+            'complexity_avg': project['scores']['jobs_summary']['complexity_avg'] if 'scores' in project else 0,
+            'performance_avg': project['scores']['jobs_summary']['performance_avg'] if 'scores' in project else 0
+        })
+    
+    # Calcular promedios
+    if complexity_values:
+        portfolio['complexity_stats']['avg'] = round(sum(complexity_values) / len(complexity_values), 2)
+    if performance_values:
+        portfolio['performance_stats']['avg'] = round(sum(performance_values) / len(performance_values), 2)
+    if total_jobs_with_age > 0:
+        portfolio['aging_stats']['avg_age_days'] = round(total_age_days / total_jobs_with_age, 2)
+        portfolio['aging_stats']['total_jobs_analyzed'] = total_jobs_with_age
+    
+    return portfolio
+
+
+def add_title_slide(slide, title, subtitle=None):
+    """Agrega título a un slide"""
+    title_box = slide.shapes.add_textbox(Inches(0.5), Inches(0.3), Inches(12.3), Inches(0.6))
+    tf = title_box.text_frame
+    p = tf.paragraphs[0]
+    run = p.add_run()
+    run.text = title
+    run.font.size = Pt(24)
+    run.font.bold = True
+    run.font.color.rgb = COLORS['primary']
+    
+    if subtitle:
+        sub_box = slide.shapes.add_textbox(Inches(0.5), Inches(0.95), Inches(12.0), Inches(0.4))
+        stf = sub_box.text_frame
+        sp = stf.paragraphs[0]
+        srun = sp.add_run()
+        srun.text = subtitle
+        srun.font.size = Pt(11)
+        srun.font.color.rgb = COLORS['secondary']
+
+
+def add_bar_chart(slide, title, categories, values, left, top, width, height):
+    """Agrega un gráfico de barras"""
+    chart_data = CategoryChartData()
+    chart_data.categories = categories
+    chart_data.add_series('', values)
+    
+    x, y, cx, cy = Inches(left), Inches(top), Inches(width), Inches(height)
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.BAR_CLUSTERED, x, y, cx, cy, chart_data
+    ).chart
+    
+    chart.has_legend = False
+    chart.has_title = True
+    chart.chart_title.text_frame.text = title
+    chart.chart_title.text_frame.paragraphs[0].font.size = Pt(14)
+    chart.chart_title.text_frame.paragraphs[0].font.bold = True
+    
+    return chart
+
+
+def add_column_chart(slide, title, categories, values, left, top, width, height):
+    """Agrega un gráfico de columnas"""
+    chart_data = CategoryChartData()
+    chart_data.categories = categories
+    chart_data.add_series('', values)
+    
+    x, y, cx, cy = Inches(left), Inches(top), Inches(width), Inches(height)
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, x, y, cx, cy, chart_data
+    ).chart
+    
+    chart.has_legend = False
+    chart.has_title = True
+    chart.chart_title.text_frame.text = title
+    chart.chart_title.text_frame.paragraphs[0].font.size = Pt(14)
+    chart.chart_title.text_frame.paragraphs[0].font.bold = True
+    
+    return chart
+
+
+def add_pie_chart(slide, title, categories, values, left, top, width, height):
+    """Agrega un gráfico de torta"""
+    chart_data = CategoryChartData()
+    chart_data.categories = categories
+    chart_data.add_series('', values)
+    
+    x, y, cx, cy = Inches(left), Inches(top), Inches(width), Inches(height)
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.PIE, x, y, cx, cy, chart_data
+    ).chart
+    
+    chart.has_legend = True
+    chart.legend.position = XL_LEGEND_POSITION.RIGHT
+    chart.has_title = True
+    chart.chart_title.text_frame.text = title
+    chart.chart_title.text_frame.paragraphs[0].font.size = Pt(14)
+    chart.chart_title.text_frame.paragraphs[0].font.bold = True
+    
+    return chart
+
+
+def add_summary_table(slide, data_rows, left, top, width, height):
+    """Agrega una tabla con métricas del resumen ejecutivo"""
+    rows = len(data_rows) + 1  # +1 para header
+    cols = 2
+    
+    table = slide.shapes.add_table(rows, cols, Inches(left), Inches(top),
+                                   Inches(width), Inches(height)).table
+    
+    # Header
+    table.cell(0, 0).text = "Métrica"
+    table.cell(0, 1).text = "Valor"
+    
+    # Estilo del header
+    for col_idx in range(cols):
+        cell = table.cell(0, col_idx)
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = COLORS['primary']
+        for paragraph in cell.text_frame.paragraphs:
+            paragraph.font.size = Pt(14)
+            paragraph.font.bold = True
+            paragraph.font.color.rgb = RGBColor(255, 255, 255)
+            paragraph.alignment = PP_ALIGN.CENTER
+    
+    # Datos
+    for row_idx, (metric, value) in enumerate(data_rows, start=1):
+        table.cell(row_idx, 0).text = metric
+        table.cell(row_idx, 1).text = str(value)
+        
+        # Estilo de las celdas
+        for col_idx in range(cols):
+            cell = table.cell(row_idx, col_idx)
+            for paragraph in cell.text_frame.paragraphs:
+                paragraph.font.size = Pt(13)
+                paragraph.font.color.rgb = COLORS['text']
+                if col_idx == 0:
+                    paragraph.font.bold = True
+                else:
+                    paragraph.alignment = PP_ALIGN.CENTER
+        
+        # Alternar color de fondo
+        if row_idx % 2 == 0:
+            for col_idx in range(cols):
+                cell = table.cell(row_idx, col_idx)
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = COLORS['bg_alt']
+    
+    return table
+
+
+def generate_portfolio_pptx(portfolio):
+    """Genera la presentación del portfolio completo"""
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    
+    # Slide 1: Portada del Portfolio
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_title_slide(slide, "Portfolio DataStage OSDE", "Análisis Consolidado de Todos los Proyectos")
+    
+    # Título de la tabla
+    subtitle_box = slide.shapes.add_textbox(Inches(1.5), Inches(1.6), Inches(10.0), Inches(0.4))
+    stf = subtitle_box.text_frame
+    sp = stf.paragraphs[0]
+    srun = sp.add_run()
+    srun.text = "Resumen Ejecutivo del Portfolio"
+    srun.font.size = Pt(20)
+    srun.font.bold = True
+    srun.font.color.rgb = COLORS['secondary']
+    
+    # Tabla con métricas clave
+    summary_data = [
+        ("Proyectos Analizados", portfolio['projects_analyzed']),
+        ("Total de Jobs", portfolio['total_objects']['jobs']),
+        ("Total de Secuencias", portfolio['total_objects']['sequences']),
+        ("Copias de Jobs Detectadas", portfolio['total_copies']['jobs']),
+        ("Copias de Secuencias Detectadas", portfolio['total_copies']['sequences']),
+        ("Complejidad Promedio", f"{portfolio['complexity_stats']['avg']}"),
+        ("Edad Promedio de Jobs", f"{portfolio['aging_stats']['avg_age_days']} días")
+    ]
+    
+    add_summary_table(slide, summary_data, 2.0, 2.2, 9.0, 3.8)
+    
+    # Cuadro de texto con descripciones de métricas
+    desc_box = slide.shapes.add_textbox(Inches(1.5), Inches(6.2), Inches(10.0), Inches(1.0))
+    dtf = desc_box.text_frame
+    dtf.word_wrap = True
+    dtf.text = """Proyectos Analizados: Cantidad de proyectos DataStage incluidos en el análisis consolidado del portfolio.
+Total de Jobs: Suma de todos los jobs originales (sin copias) identificados en los 6 proyectos analizados.
+Total de Secuencias: Suma de todas las secuencias de orquestación encontradas en el portfolio completo.
+Copias de Jobs Detectadas: Jobs duplicados o con nombres similares que representan oportunidades de consolidación.
+Copias de Secuencias Detectadas: Secuencias duplicadas que pueden consolidarse para reducir mantenimiento.
+Complejidad Promedio: Score calculado considerando stages, parámetros, tipos de stages y complejidad de integración.
+Edad Promedio de Jobs: Días desde última modificación hasta extracción del ISX (16/04/2026)."""
+    
+    for paragraph in dtf.paragraphs:
+        paragraph.font.size = Pt(12)
+        paragraph.font.color.rgb = COLORS['secondary']
+        paragraph.space_after = Pt(4)
+    
+    # Slide 2: Inventario Total del Portfolio
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_title_slide(slide, "Inventario Total del Portfolio", "Objetos y copias en todos los proyectos")
+    
+    # Usar las mismas categorías y escala para ambos gráficos
+    common_categories = ['Jobs', 'Sequences', 'Tables', 'Routines']
+    obj_values = [
+        portfolio['total_objects']['jobs'],
+        portfolio['total_objects']['sequences'],
+        portfolio['total_objects']['table_definitions'],
+        portfolio['total_objects']['routines']
+    ]
+    copy_values = [
+        portfolio['total_copies']['jobs'],
+        portfolio['total_copies']['sequences'],
+        portfolio['total_copies']['table_definitions'],
+        portfolio['total_copies'].get('routines', 0)  # Agregar rutinas aunque sea 0
+    ]
+    
+    add_column_chart(slide, "Total de Objetos", common_categories, obj_values, 0.8, 1.5, 5.5, 4.5)
+    add_column_chart(slide, "Total de Copias", common_categories, copy_values, 6.8, 1.5, 5.5, 4.5)
+    
+    # Slide 3: Análisis de Distribución y Complejidad por Proyecto (unificado)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_title_slide(slide, "Análisis de Distribución y Complejidad por Proyecto", "Comparativa entre proyectos")
+    
+    project_names = [p['name'] for p in portfolio['projects_detail']]
+    project_jobs = [p['jobs'] for p in portfolio['projects_detail']]
+    project_complexity = [p['complexity_avg'] for p in portfolio['projects_detail']]
+    
+    # Gráfico izquierdo: Jobs por Proyecto
+    add_bar_chart(slide, "Jobs por Proyecto", project_names, project_jobs, 0.8, 1.5, 5.5, 4.5)
+    
+    # Gráfico derecho: Complejidad Promedio
+    add_bar_chart(slide, "Complejidad Promedio", project_names, project_complexity, 6.8, 1.5, 5.5, 4.5)
+    
+    # Slide 5: Aging del Portfolio
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_title_slide(slide, "Análisis de Antigüedad del Portfolio",
+                   f"{portfolio['aging_stats']['total_jobs_analyzed']} jobs analizados - Desde última modificación hasta extracción ISX (16/04/2026)")
+    
+    # 4 bandas de tiempo ordenadas de más antiguo a más reciente
+    aging_bands_ordered = [
+        ('very_old', 'Muy Antiguo (> 2 años)'),
+        ('old', 'Antiguo (1-2 años)'),
+        ('moderate', 'Moderado (6-12 meses)'),
+        ('recent', 'Reciente (< 6 meses)')
+    ]
+    
+    aging_categories = []
+    aging_values = []
+    for band, label in aging_bands_ordered:
+        count = portfolio['aging_stats']['distribution'][band]
+        if count > 0:
+            aging_categories.append(label)
+            aging_values.append(count)
+    
+    if aging_categories:
+        add_pie_chart(slide, f"Distribución por Antigüedad (Promedio: {portfolio['aging_stats']['avg_age_days']} días)",
+                     aging_categories, aging_values, 1.5, 1.5, 10.0, 5.0)
+    
+    # Slide 6: Tipos de Jobs
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_title_slide(slide, "Distribución por Tipo de Job", "Análisis de object_type en el portfolio")
+    
+    type_categories = list(portfolio['object_types'].keys())
+    type_values = list(portfolio['object_types'].values())
+    
+    if type_categories:
+        add_bar_chart(slide, "Cantidad por Tipo", type_categories, type_values, 2.0, 1.5, 9.0, 5.0)
+    
+    # Slide 7: Métricas Consolidadas
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_title_slide(slide, "Métricas Consolidadas del Portfolio", "Resumen de indicadores clave")
+    
+    metrics_box = slide.shapes.add_textbox(Inches(1.5), Inches(1.8), Inches(10.0), Inches(4.5))
+    tf = metrics_box.text_frame
+    tf.text = f"""Complejidad:
+• Promedio: {portfolio['complexity_stats']['avg']}
+• Máxima: {portfolio['complexity_stats']['max']}
+• Mínima: {portfolio['complexity_stats']['min']}
+
+Costo/Rendimiento:
+• Promedio: {portfolio['performance_stats']['avg']}
+• Máximo: {portfolio['performance_stats']['max']}
+• Mínimo: {portfolio['performance_stats']['min']}
+
+Oportunidades de Mejora:
+• {portfolio['total_copies']['jobs']} copias de jobs a consolidar
+• {portfolio['total_copies']['sequences']} copias de secuencias a consolidar
+• {portfolio['aging_stats']['distribution']['old'] + portfolio['aging_stats']['distribution']['very_old']} jobs antiguos (> 1 año) a modernizar
+• {portfolio['projects_analyzed']} proyectos para estandarización"""
+    
+    for paragraph in tf.paragraphs:
+        paragraph.font.size = Pt(16)
+        paragraph.space_before = Pt(8)
+    
+    # Slide 8: Recomendaciones del Portfolio
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_title_slide(slide, "Recomendaciones Estratégicas", "Roadmap de modernización del portfolio")
+    
+    rec_box = slide.shapes.add_textbox(Inches(1.0), Inches(1.8), Inches(11.0), Inches(5.0))
+    tf = rec_box.text_frame
+    tf.text = f"""Quick Wins (0-3 meses):
+• Eliminar {portfolio['total_copies']['jobs']} copias de jobs y {portfolio['total_copies']['sequences']} copias de secuencias
+• Documentar {portfolio['aging_stats']['distribution']['very_old']} jobs críticos muy antiguos (> 2 años)
+
+Prioridad Alta (3-6 meses):
+• Modernizar jobs con complejidad > {portfolio['complexity_stats']['avg']}
+• Refactorizar jobs con más de 1 año de antigüedad
+• Estandarizar tipos de jobs menos comunes
+
+Prioridad Media (6-12 meses):
+• Consolidar {portfolio['projects_analyzed']} proyectos bajo estándares comunes
+• Implementar gobierno de objetos y versionado
+• Optimizar jobs con alto costo de rendimiento
+
+Prioridad Estratégica (12+ meses):
+• Migración a plataformas modernas de integración
+• Automatización de pipelines ETL
+• Implementación de DataOps y CI/CD"""
+    
+    for paragraph in tf.paragraphs:
+        paragraph.font.size = Pt(14)
+        paragraph.space_before = Pt(6)
+    
+    return prs
+
+
+def generate_portfolio_json(portfolio):
+    """Genera el JSON consolidado del portfolio"""
+    return {
+        "portfolio_summary": {
+            "projects_analyzed": portfolio['projects_analyzed'],
+            "projects": portfolio['projects'],
+            "generation_timestamp": datetime.now().isoformat()
+        },
+        "quantitative_dashboard": {
+            "object_counts": portfolio['total_objects'],
+            "copy_counts": portfolio['total_copies']
+        },
+        "scores": {
+            "complexity_stats": portfolio['complexity_stats'],
+            "performance_stats": portfolio['performance_stats']
+        },
+        "aging_analysis": portfolio['aging_stats'],
+        "object_type_distribution": portfolio['object_types'],
+        "projects_detail": portfolio['projects_detail']
+    }
+
+
+def generate_portfolio_markdown(portfolio):
+    """Genera el Markdown consolidado del portfolio"""
+    md = f"""# Portfolio DataStage OSDE - Dashboard Total
+
+## Resumen Ejecutivo
+
+Este documento presenta el análisis consolidado de **{portfolio['projects_analyzed']} proyectos DataStage** del portfolio OSDE.
+
+### Proyectos Analizados
+"""
+    for i, project in enumerate(portfolio['projects'], 1):
+        md += f"{i}. {project.replace('_bkp_20260416', '').replace('_', ' ').title()}\n"
+    
+    md += f"""
+## Inventario Total del Portfolio
+
+| Tipo de Objeto | Cantidad Total | Copias Detectadas |
+| --- | --- | --- |
+| Jobs | {portfolio['total_objects']['jobs']} | {portfolio['total_copies']['jobs']} |
+| Secuencias | {portfolio['total_objects']['sequences']} | {portfolio['total_copies']['sequences']} |
+| Table Definitions | {portfolio['total_objects']['table_definitions']} | {portfolio['total_copies']['table_definitions']} |
+| Rutinas | {portfolio['total_objects']['routines']} | {portfolio['total_copies']['routines']} |
+
+## Métricas de Complejidad
+
+| Métrica | Valor |
+| --- | --- |
+| Complejidad Promedio | {portfolio['complexity_stats']['avg']} |
+| Complejidad Máxima | {portfolio['complexity_stats']['max']} |
+| Complejidad Mínima | {portfolio['complexity_stats']['min']} |
+| Costo/Rendimiento Promedio | {portfolio['performance_stats']['avg']} |
+| Costo/Rendimiento Máximo | {portfolio['performance_stats']['max']} |
+
+## Análisis de Antigüedad (Aging)
+
+- **Jobs analizados**: {portfolio['aging_stats']['total_jobs_analyzed']}
+- **Edad promedio**: {portfolio['aging_stats']['avg_age_days']} días (desde última modificación hasta extracción ISX 16/04/2026)
+
+### Distribución por Banda de Antigüedad (4 bandas - de más antiguo a más reciente)
+
+| Banda | Cantidad | Descripción |
+| --- | --- | --- |
+| Muy Antiguo | {portfolio['aging_stats']['distribution']['very_old']} | > 2 años |
+| Antiguo | {portfolio['aging_stats']['distribution']['old']} | 1-2 años |
+| Moderado | {portfolio['aging_stats']['distribution']['moderate']} | 6-12 meses |
+| Reciente | {portfolio['aging_stats']['distribution']['recent']} | < 6 meses |
+
+## Distribución por Tipo de Job
+
+| Tipo | Cantidad |
+| --- | --- |
+"""
+    for obj_type, count in portfolio['object_types'].items():
+        md += f"| {obj_type} | {count} |\n"
+    
+    md += f"""
+## Detalle por Proyecto
+
+| Proyecto | Jobs | Secuencias | Complejidad Avg | Costo Avg |
+| --- | --- | --- | --- | --- |
+"""
+    for project in portfolio['projects_detail']:
+        md += f"| {project['name']} | {project['jobs']} | {project['sequences']} | {project['complexity_avg']} | {project['performance_avg']} |\n"
+    
+    md += f"""
+## Recomendaciones Estratégicas
+
+### Quick Wins (0-3 meses)
+- Eliminar {portfolio['total_copies']['jobs']} copias de jobs detectadas
+- Consolidar {portfolio['total_copies']['sequences']} copias de secuencias
+- Documentar jobs críticos muy antiguos
+
+### Prioridad Alta (3-6 meses)
+- Modernizar jobs con complejidad superior al promedio ({portfolio['complexity_stats']['avg']})
+- Refactorizar {portfolio['aging_stats']['distribution']['old'] + portfolio['aging_stats']['distribution']['very_old']} jobs con más de 1 año
+- Estandarizar tipos de jobs menos comunes
+
+### Prioridad Media (6-12 meses)
+- Consolidar {portfolio['projects_analyzed']} proyectos bajo estándares comunes
+- Implementar gobierno de objetos y versionado
+- Optimizar jobs con alto costo de rendimiento
+
+### Prioridad Estratégica (12+ meses)
+- Migración a plataformas modernas de integración
+- Automatización de pipelines ETL
+- Implementación de DataOps y CI/CD
+
+---
+**Generado**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+"""
+    
+    return md
+
+
+def main():
+    """Función principal"""
+    print("=" * 80)
+    print("Portfolio Total Dashboard Generator")
+    print("=" * 80)
+    
+    base_dir = Path("/Users/javi/Library/CloudStorage/OneDrive-IBM/_Documents/1_TEL/Proyectos/OSDE Datastage/BOB")
+    output_dir = base_dir / "Portfolio_2"
+    
+    print("\nCargando datos de todos los proyectos...")
+    projects_data = load_all_projects(base_dir)
+    print(f"✓ {len(projects_data)} proyectos cargados")
+    
+    print("\nAgregando métricas del portfolio...")
+    portfolio = aggregate_portfolio_metrics(projects_data)
+    print(f"✓ Métricas agregadas")
+    
+    # Generar JSON
+    print("\nGenerando portfolio_business_dashboard_total.json...")
+    portfolio_json = generate_portfolio_json(portfolio)
+    json_path = output_dir / "portfolio_business_dashboard_total.json"
+    with open(json_path, 'w', encoding='utf-8') as f:
+        json.dump(portfolio_json, f, indent=2, ensure_ascii=False)
+    print(f"✓ Creado: {json_path}")
+    
+    # Generar Markdown
+    print("\nGenerando portfolio_business_dashboard_total.md...")
+    markdown = generate_portfolio_markdown(portfolio)
+    md_path = output_dir / "portfolio_business_dashboard_total.md"
+    with open(md_path, 'w', encoding='utf-8') as f:
+        f.write(markdown)
+    print(f"✓ Creado: {md_path}")
+    
+    # Generar PowerPoint
+    print("\nGenerando portfolio_business_dashboard_total.pptx...")
+    prs = generate_portfolio_pptx(portfolio)
+    pptx_path = output_dir / "portfolio_business_dashboard_total.pptx"
+    prs.save(str(pptx_path))
+    print(f"✓ Creado: {pptx_path}")
+    
+    print("\n" + "=" * 80)
+    print("Portfolio Total completado exitosamente")
+    print("=" * 80)
+    print(f"\nResumen:")
+    print(f"  • Proyectos analizados: {portfolio['projects_analyzed']}")
+    print(f"  • Total de jobs: {portfolio['total_objects']['jobs']}")
+    print(f"  • Copias detectadas: {portfolio['total_copies']['jobs']}")
+    print(f"  • Complejidad promedio: {portfolio['complexity_stats']['avg']}")
+    print(f"  • Edad promedio: {portfolio['aging_stats']['avg_age_days']} días")
+
+
+if __name__ == "__main__":
+    main()
+
+# Made with Bob
